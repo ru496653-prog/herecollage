@@ -1,0 +1,6 @@
+{
+  "name": "HereCollage",
+  "description": "Free professional online photo collage maker and bulk image studio. Upload up to 100 photos, arrange smart layouts, customize effects, remove backgrounds, and export print-ready high-resolution images.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

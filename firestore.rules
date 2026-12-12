@@ -1,0 +1,238 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidOptionalPhotoUrl(data) {
+      return !('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1024);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'provider',
+        'studioTheme',
+        'language',
+        'defaultAiEngine',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'photoURL',
+        'provider',
+        'studioTheme',
+        'language',
+        'defaultAiEngine',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid == userId
+      && data.uid == request.auth.uid
+      && data.displayName is string
+      && data.displayName.size() >= 1 && data.displayName.size() <= 120
+      && data.email is string
+      && data.email.size() >= 3 && data.email.size() <= 254
+      && isValidOptionalPhotoUrl(data)
+      && data.provider is string
+      && data.provider in ['google.com', 'password']
+      && data.studioTheme is string
+      && data.studioTheme.size() >= 2 && data.studioTheme.size() <= 40
+      && data.studioTheme.matches('^[a-z0-9\\-]+$')
+      && data.language is string
+      && data.language in ['en', 'ne', 'hi']
+      && data.defaultAiEngine is string
+      && data.defaultAiEngine in ['local', 'online']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectPrefs(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly(['theme', 'language', 'layoutStyle', 'backgroundHex'])
+        && (!('theme' in prefs) || (prefs.theme is string && prefs.theme.size() <= 40))
+        && (!('language' in prefs) || (prefs.language is string && prefs.language in ['en', 'ne', 'hi']))
+        && (!('layoutStyle' in prefs) || (prefs.layoutStyle is string && prefs.layoutStyle.size() <= 40))
+        && (!('backgroundHex' in prefs) || (prefs.backgroundHex is string && prefs.backgroundHex.size() <= 32));
+    }
+
+    function isValidTagsList(data) {
+      return !('tags' in data) || (
+        data.tags is list
+        && data.tags.size() <= 10
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+      );
+    }
+
+    function isValidUserProject(data, projectId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'name',
+        'mode',
+        'pageCount',
+        'photoCount',
+        'canvasWidth',
+        'canvasHeight',
+        'canvasUnit',
+        'canvasDpi',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'name',
+        'mode',
+        'pageCount',
+        'photoCount',
+        'canvasWidth',
+        'canvasHeight',
+        'canvasUnit',
+        'canvasDpi',
+        'summaryNote',
+        'tags',
+        'preferences',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.id is string
+      && data.id.size() >= 1 && data.id.size() <= 128
+      && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.id == projectId
+      && data.ownerId is string
+      && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+      && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.ownerId == request.auth.uid
+      && data.name is string
+      && data.name.size() >= 1 && data.name.size() <= 120
+      && data.mode is string
+      && data.mode in ['collage', 'design', 'video', 'passport', 'bulk']
+      && data.pageCount is int
+      && data.pageCount >= 1 && data.pageCount <= 200
+      && data.photoCount is int
+      && data.photoCount >= 0 && data.photoCount <= 1000
+      && (data.canvasWidth is int || data.canvasWidth is float)
+      && data.canvasWidth > 0 && data.canvasWidth <= 50000
+      && (data.canvasHeight is int || data.canvasHeight is float)
+      && data.canvasHeight > 0 && data.canvasHeight <= 50000
+      && data.canvasUnit is string
+      && data.canvasUnit in ['px', 'in', 'ft', 'cm', 'mm']
+      && data.canvasDpi is int
+      && data.canvasDpi >= 72 && data.canvasDpi <= 1200
+      && (!('summaryNote' in data) || (data.summaryNote is string && data.summaryNote.size() <= 500))
+      && isValidTagsList(data)
+      && (!('preferences' in data) || isValidProjectPrefs(data.preferences))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Private User Profile & Synced Preferences (strictly owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().provider == existing().provider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['studioTheme', 'language', 'defaultAiEngine', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'studioTheme', 'language', 'defaultAiEngine', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Cloud-Saved Projects Subcollection (Master Gate checks parent /users/{userId})
+      match /projects/{projectId} {
+        allow get: if isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && isValidUserProject(incoming(), projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && isValidUserProject(incoming(), projectId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'summaryNote', 'tags', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'pageCount', 'photoCount', 'canvasWidth', 'canvasHeight', 'canvasUnit', 'canvasDpi', 'preferences', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mode', 'pageCount', 'photoCount', 'canvasWidth', 'canvasHeight', 'canvasUnit', 'canvasDpi', 'summaryNote', 'tags', 'preferences', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
